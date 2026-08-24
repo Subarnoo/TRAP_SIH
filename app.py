@@ -42,6 +42,10 @@ def render_pipeline():
         "SAFETY OVERRIDES", "PRIORITY SCORE", "WORK PLAN"
     ]
     st.markdown("### TRAP Decision Engine Pipeline")
+    st.caption(
+        "A hybrid decision-support pipeline: engineering rules + ML signal + consequence + "
+        "safety + resource constraints → actionable maintenance priority."
+    )
     html = '<div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:20px;">'
     for i, step in enumerate(steps):
         html += f'<span class="pipeline-step">{step}</span>'
@@ -275,6 +279,121 @@ def compute_crew_plan(scored, total_hours, n_crews):
 def main():
     st.title("⚡ TRAP | Transformer Risk Assessment & Priority Engine")
     render_pipeline()
+
+    # ------------------------------------------------------------
+    # JUDGE-FACING TECHNICAL EXPLANATION
+    # ------------------------------------------------------------
+    with st.expander("⚙️ How TRAP Works — Technical Architecture", expanded=False):
+        st.markdown("""
+### End-to-end decision pipeline
+
+**Transformer / fleet data**  
+→ **Data Validation**  
+→ **Feature Engineering**  
+→ **Engineering Rules + ML Failure Signal**  
+→ **Risk + Consequence + Safety**  
+→ **Priority Ranking**  
+→ **Crew-Constrained Optimisation**  
+→ **Inspection Work Plan**
+
+**What each module does**
+
+- **Data Engine:** validates schema, data quality, eligibility and confidence before ranking.
+- **Feature Engine:** converts raw asset, loading, outage, maintenance and historical observations into engineering condition, stress, reliability and deterioration signals.
+- **ML Engine:** generates a failure-likelihood signal from engineered tabular features.
+- **Risk Engine:** combines engineering condition, ML likelihood, consequence, deterioration and safety logic.
+- **Prioritisation Engine:** turns risk into an actionable ranking while respecting available crews and inspection hours.
+- **Output:** ranked assets, explainable work orders, crew assignments and exportable results.
+
+> **Core TRAP principle:** Risk asks *“How concerning is this asset?”*; priority asks *“What should we act on first given limited maintenance capacity?”*
+""")
+
+    with st.expander("🧠 Technology Stack — Why These Technologies?", expanded=False):
+        st.markdown("""
+| Technology | TRAP role | Why it fits |
+|---|---|---|
+| **Python** | End-to-end orchestration | Mature data, scientific-computing and ML ecosystem |
+| **Pandas** | Fleet/tabular processing | Efficient transformations and vectorized operations |
+| **NumPy** | Numerical computation | Fast array-based calculations |
+| **XGBoost** | Failure-likelihood signal | Well suited to structured/tabular engineering data |
+| **SHAP** | ML explainability | Shows feature contributions behind model outputs |
+| **Streamlit** | Operational prototype | Rapid Python-native dashboard and deployment |
+""")
+
+    with st.expander("⚡ Performance Engineering — What Was Optimised?", expanded=False):
+        st.markdown("""
+### The important architectural decision
+
+TRAP separates the **expensive fleet assessment** from the **capacity-dependent crew optimisation**.
+
+That means changing the number of crews or hours per crew does **not** require recomputing feature engineering, ML scoring and risk for every transformer.
+
+**Implemented optimisation principles**
+- cache/reuse the fleet assessment
+- vectorize numerical candidate calculations in the crew engine
+- avoid repeated full-fleet scans where possible
+- separate assessment from resource allocation
+- keep interactive map and SHAP explanation optional
+- render a decision-focused priority table rather than the full fleet by default
+
+**What this demonstrates:** performance optimisation was applied to the computation itself, not by removing the underlying risk logic.
+
+> Benchmark numbers should be reported only from controlled before/after runs using the same dataset, hardware and software version.
+""")
+
+    with st.expander("🏗️ Scaling TRAP to DISCOM Scale", expanded=False):
+        st.markdown("""
+### Current prototype
+
+`CSV → Python data/feature/ML/risk pipeline → Streamlit`
+
+### Proposed pilot
+
+`DISCOM databases / APIs → ingestion + validation → feature/risk services → priority engine → dashboard / work-order integration`
+
+### Production scaling path
+
+- database-backed transformer history instead of large CSV files
+- incremental processing when only a subset of assets changes
+- batch model inference across large fleets
+- API integration with existing utility systems
+- background/asynchronous processing for heavy jobs
+- GIS and work-order integration
+- audit logs and role-based access
+- model and data-drift monitoring
+- periodic retraining after validated historical outcomes
+
+**Important:** the pilot/production architecture is a proposed scaling path. It is not being presented as already implemented in this prototype.
+""")
+
+    with st.expander("🌍 Societal & Operational Impact", expanded=False):
+        st.markdown("""
+### Intended impact chain
+
+**Better prioritisation**  
+→ earlier attention to high-risk assets  
+→ earlier identification of actionable problems  
+→ potential reduction in avoidable transformer failures  
+→ fewer / shorter service interruptions  
+→ more reliable electricity supply
+
+### Why resource awareness matters
+
+**Limited crews**  
+→ capacity-aware work-order selection  
+→ maintenance effort directed toward higher-value interventions
+
+### Why consequence matters
+
+**Consequence-aware ranking**  
+→ critical service areas can receive appropriate priority  
+→ decisions consider public/service impact, not equipment condition alone
+
+TRAP is a **decision-support system**, not an autonomous replacement for engineering judgement.
+
+> Real-world impact must be validated using anonymised DISCOM data and measured during a field pilot.
+""")
+
     model, auc, _ = get_model()
 
     with st.sidebar:
@@ -349,6 +468,11 @@ def main():
 
     left, right = st.columns([1.2, 1])
     with left:
+        st.subheader("Risk ≠ Priority")
+        st.caption(
+            "Risk estimates how concerning an asset is. Priority determines what to act on first "
+            "after consequence, safety and available maintenance capacity are considered."
+        )
         st.subheader("TRAP Decision Priority List")
 
         # Keep ALL 1,000+ assets in the scored dataset and crew plan.
@@ -384,6 +508,40 @@ def main():
         st.dataframe(table, use_container_width=True, hide_index=True)
 
     with right:
+
+        with st.expander("🔎 Why is this transformer ranked #1?", expanded=False):
+            if not scored.empty:
+                top_explain = top
+                st.markdown(f"**Transformer:** `{top_explain.get('transformer_id', 'N/A')}`")
+                st.metric(
+                    "Priority score",
+                    f"{float(top_explain.get('priority_score', 0)):.1f}/100"
+                )
+                st.caption(
+                    "These values are taken directly from the scored asset; "
+                    "TRAP does not invent a reason for the ranking."
+                )
+
+                why_cols = st.columns(5)
+                why_fields = [
+                    ("Condition", "engineering_condition_score"),
+                    ("Likelihood", "failure_likelihood"),
+                    ("Consequence", "consequence_score"),
+                    ("Deterioration", "deterioration_score"),
+                    ("Safety", "safety_override"),
+                ]
+                for col, (label, field) in zip(why_cols, why_fields):
+                    value = top_explain.get(field, "N/A")
+                    if isinstance(value, (float, int, np.floating, np.integer)):
+                        value = f"{float(value):.2f}"
+                    col.metric(label, str(value))
+
+                st.markdown("**Top decision drivers**")
+                for name, value in top_reasons(top_explain):
+                    st.write(f"• **{name}**: {value:.1f}/100")
+            else:
+                st.info("No scored assets available.")
+
         st.subheader("Primary Work Order")
         explain_work_order(top, 1)
         st.divider()
